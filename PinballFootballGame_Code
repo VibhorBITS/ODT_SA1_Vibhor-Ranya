@@ -1,0 +1,107 @@
+from machine import Pin, PWM
+import time
+
+# Buttons use pulldown so they read 0 normally and 1 when pressed
+btn1 = Pin(27, Pin.IN, Pin.PULL_DOWN) 
+btn2 = Pin(14, Pin.IN, Pin.PULL_DOWN) 
+
+# Four servo outputs at standard servo frequency
+servos = {
+    5:  PWM(Pin(5), freq=50),
+    18: PWM(Pin(18), freq=50),
+    19: PWM(Pin(19), freq=50),
+    21: PWM(Pin(21), freq=50)
+}
+
+FLICK_TIME = 150 
+
+TARGET_ANGLE = 90  
+
+START_ANGLE = 0    
+
+# Each group controls two mirrored servos
+# status values
+# 0 waiting
+# 1 flick forward
+# 2 return home
+group1 = {"pins": [5, 21], "status": 0, "start_time": 0}
+group2 = {"pins": [19, 18], "status": 0, "start_time": 0}
+
+
+# Move servo pair to a given angle
+def set_angle(pin_list, angle):
+    min_p, max_p = 500000, 2500000  # pulse width range for 0 to 180 degrees
+
+    # angle -1 means stop signal so servo relaxes and does not buzz
+    if angle == -1:
+        for p in pin_list:
+            servos[p].duty_ns(0)
+        return
+
+    # Convert angle to PWM pulse
+    p_norm = int(min_p + (angle / 180) * (max_p - min_p))
+    servos[pin_list[0]].duty_ns(p_norm)
+
+    # Second servo mirrors the first one
+    if len(pin_list) > 1:
+        m_angle = 180 - angle
+        p_mirr = int(min_p + (m_angle / 180) * (max_p - min_p))
+        servos[pin_list[1]].duty_ns(p_mirr)
+
+
+# Move both flippers to home once on startup
+set_angle([5, 21], START_ANGLE)
+set_angle([19, 18], START_ANGLE)
+time.sleep(0.5)
+
+# Then release them to prevent jitter and heating
+set_angle([5, 21, 19, 18], -1)
+
+
+try:
+    while True:
+        current_time = time.ticks_ms()  # current clock time
+
+        # Group 1
+        # If idle and button pressed, flick forward
+        if group1["status"] == 0 and btn1.value() == 1:
+            print(">>> Button 1 Pressed! Flicking Group 1...")
+            set_angle(group1["pins"], TARGET_ANGLE)
+            group1["start_time"] = current_time
+            group1["status"] = 1
+            time.sleep_ms(20)  # small debounce delay
+
+        # After delay, return to rest
+        elif group1["status"] == 1 and time.ticks_diff(current_time, group1["start_time"]) > FLICK_TIME:
+            set_angle(group1["pins"], START_ANGLE)
+            group1["start_time"] = current_time
+            group1["status"] = 2
+
+        # After delay, turn off signal and go idle
+        elif group1["status"] == 2 and time.ticks_diff(current_time, group1["start_time"]) > FLICK_TIME:
+            set_angle(group1["pins"], -1)
+            group1["status"] = 0
+            print("Group 1 Reset Complete.")
+
+
+        #Group 2
+        if group2["status"] == 0 and btn2.value() == 1:
+            print(">>> Button 2 Pressed! Flicking Group 2...")
+            set_angle(group2["pins"], TARGET_ANGLE)
+            group2["start_time"] = current_time
+            group2["status"] = 1
+            time.sleep_ms(20)
+
+        elif group2["status"] == 1 and time.ticks_diff(current_time, group2["start_time"]) > FLICK_TIME:
+            set_angle(group2["pins"], START_ANGLE)
+            group2["start_time"] = current_time
+            group2["status"] = 2
+
+        elif group2["status"] == 2 and time.ticks_diff(current_time, group2["start_time"]) > FLICK_TIME:
+            set_angle(group2["pins"], -1)
+            group2["status"] = 0
+            print("Group 2 Reset Complete.")
+
+        time.sleep_ms(1) 
+
+
